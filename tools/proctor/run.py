@@ -3,8 +3,8 @@
 사용법:
     python3 run.py --teachers data/private/teachers.csv --out ../../out/2027-시험감독-시뮬레이션
 
-학기별로 3학년 미실시 4일안과 3학년 포함 4일·5일안(원형·단축)을 풀고 마크다운·엑셀을 쓴다.
-모든 안에서 마지막 날도 7교시까지 시험을 둘 수 있다.
+학기별로 3학년 미실시 4일안과 3학년 포함 4일·5일안을 풀고 마크다운·엑셀을 쓴다.
+기본은 매일 7교시까지 남는 형태(원형)만 풀고, --flex를 주면 마지막 시험 뒤 하교하는 단축안도 함께 푼다.
 """
 from __future__ import annotations
 
@@ -83,29 +83,37 @@ def shape(sc):
     return out
 
 
+OVERVIEW_HEADER = ["안", "시험 일수 (1/2/3학년)", "하루 과목 수", "총 듀티", "총부담 합계", "총부담 분포", "폭",
+                   "1인당 평균 총부담", "하루 평균 부담", "최다 부담자의 하루 평균", "하루 블록 4인 수", "하루 블록 5+", "하드 위반"]
+BASE_ROW = ["2026 2학기 2차 (실적)", "3 / 4 / –", "1학년 0·2·2·2 / 2학년 4·3·4·3", "302 (230+30+42)", "366",
+            "10회 32명 / 9회 4명 (+합석 자리 10)", "1", "9.9", "2.47", "2.50", "14", "0", "0"]
+
+
+def overview_row(name, sh, n_days, s, viol):
+    """비교표 한 줄. sh: shape() 결과, s: summary(없으면 배정 불가), viol: {제약: 위반 건수}.
+
+    하루 평균 부담 = 1인당 평균 총부담 ÷ 시험 일수, 최다 부담자의 하루 평균 = 총부담 최댓값 ÷ 시험 일수."""
+    sh = {int(g): v for g, v in sh.items()}  # digest(JSON)에서 읽으면 키가 문자열
+    dtxt = " / ".join(str(sh[g]["days"]) if g in sh else "–" for g in (1, 2, 3))
+    ptxt = " / ".join(f"{g}학년 " + "·".join(map(str, sh[g]["per"])) for g in sorted(sh))
+    if s is None:
+        return [name, dtxt, ptxt] + ["—"] * 9 + ["배정 불가"]
+    bad = [(c, n) for c, n in viol.items() if n]
+    vtxt = "0" if not bad else ", ".join(f"{c} {n}건" for c, n in bad)
+    avg = s["total"] / s["seats"]
+    return [name, dtxt, ptxt, f"{s['duties']} ({s['exam']}+{s['corridor']}+{s['study']})", s["total"], dist_text(s), s["spread"],
+            f"{avg:.1f}", f"{avg / n_days:.2f}", f"{max(int(k) for k in s['dist']) / n_days:.2f}", s["block4"], s["block5"], vtxt]
+
+
 def overview_rows(order, runs, names):
     """안을 행으로 놓은 비교표."""
-    header = ["안", "시험 일수 (1/2/3학년)", "하루 과목 수", "마지막 날 종료 교시", "총 듀티", "총부담 합계", "총부담 분포",
-              "폭", "하루 블록 4인 수", "하루 블록 5+", "하드 위반"]
-    rows = [["2026 2학기 2차 (실적)", "3 / 4 / –", "1학년 0·2·2·2 / 2학년 4·3·4·3", "4", "302 (230+30+42)", "366",
-             "10회 32명 / 9회 4명 (+합석 자리 10)", "1", "14", "0", "0"]]
+    rows = [BASE_ROW]
     for k in order:
-        if k not in runs:
-            continue
-        o = runs[k]
-        sh = shape(o["sc"])
-        dtxt = " / ".join(str(sh[g]["days"]) if g in sh else "–" for g in (1, 2, 3))
-        ptxt = " / ".join(f"{g}학년 " + "·".join(map(str, sh[g]["per"])) for g in sh)
-        ltxt = " / ".join(str(sh[g]["last"][-1]) for g in sh)
-        s = o["summ"]
-        if s is None:
-            rows.append([names[k], dtxt, ptxt, ltxt, "—", "—", "—", "—", "—", "—", "배정 불가"])
-            continue
-        bad = [(c, len(v)) for c, _, v in o["checks"] if v]
-        viol = "0" if not bad else ", ".join(f"{c} {n}건" for c, n in bad)
-        rows.append([names[k], dtxt, ptxt, ltxt, f"{s['duties']} ({s['exam']}+{s['corridor']}+{s['study']})", s["total"],
-                     dist_text(s), s["spread"], s["block4"], s["block5"], viol])
-    return header, rows
+        if k in runs:
+            o = runs[k]
+            rows.append(overview_row(names[k], shape(o["sc"]), len(o["sc"].days), o["summ"],
+                                     {c: len(v) for c, _, v in o["checks"]}))
+    return OVERVIEW_HEADER, rows
 
 
 def main():
@@ -116,7 +124,8 @@ def main():
     ap.add_argument("--out", default=os.path.join(HERE, "../../out/2027-시험감독-시뮬레이션"))
     ap.add_argument("--sems", default="1,2")
     ap.add_argument("--seeds", type=int, default=5, help="가상 출제교사를 바꿔 보는 횟수(3학년 미실시 안)")
-    ap.add_argument("--only", default="", help="풀 안의 키만 고른다(예: A,B5단4). 비우면 전부")
+    ap.add_argument("--only", default="", help="풀 안의 키만 고른다(예: A,B5원). 비우면 전부")
+    ap.add_argument("--flex", action="store_true", help="마지막 시험 뒤 하교하는 단축안도 함께 푼다(기본은 매일 7교시인 원형만)")
     ap.add_argument("--fast", action="store_true")
     ap.add_argument("--no-calibrate", action="store_true")
     args = ap.parse_args()
@@ -166,7 +175,7 @@ def main():
                     seed_rows.append([seed, "—", "배정 불가", "—", "—", "—", "—"])
 
         for key, label, n_days, fg, flex in B_VARIANTS:
-            if only and key not in only:
+            if (only and key not in only) or (flex and not args.flex and not only):
                 continue
             log(f"3학년 포함 {label} (하루 블록 4)")
             order.append(key)
@@ -227,7 +236,8 @@ def main():
             L.append(f"- {n}")
         L += ["", "## (3) 2026년 대비 비교표", "", md_table(header, rows), "",
               "- 총부담 분포·폭은 합석 자리를 1자리로 합쳐 37자리 기준, 하루 블록 인원은 2026 표와 같이 38명 기준.",
-              "- 총 듀티의 괄호는 시험 + 복도 + 자습. 하루 과목 수는 일차 순서, 마지막 날 종료 교시는 학년 순서.", ""]
+              "- 총 듀티의 괄호는 시험 + 복도 + 자습. 하루 과목 수는 일차 순서.",
+              "- 하루 평균 부담 = 1인당 평균 총부담 ÷ 시험 일수, 최다 부담자의 하루 평균 = 총부담 최댓값 ÷ 시험 일수.", ""]
         if seed_rows:
             L += ["### 가상 출제교사를 바꿔 본 결과 (3학년 미실시 4일)", "",
                   "출제교사가 확정되지 않아 무작위로 배정했으므로, 배정을 바꿔도 수준이 유지되는지 확인했다.", "",
@@ -243,7 +253,7 @@ def main():
         wb = new_workbook()
         add_summary_sheet(wb, f"2027학년도 {sem}학기 시험감독 편성 시뮬레이션 — 2026년 대비 비교", header, rows,
                           notes=["※ 출제교사·시험 시간표는 가정값이다(README 참조). 모든 안에서 마지막 날도 7교시까지 시험을 둘 수 있다."] + notes,
-                          widths=[30, 14, 46, 12, 20, 10, 36, 6, 10, 10, 26])
+                          widths=[30, 14, 46, 20, 10, 48, 6, 10, 10, 12, 10, 10, 20])
         tags = {"A": "3학년미실시", "B4원": "4일원형", "B4단": "4일단축", "B4단1": "4일단축(1학년4일)", "B5원": "5일원형",
                 "B5단3": "5일단축(1학년3일)", "B5단4": "5일단축(1학년4일)"}
         for k in order:
