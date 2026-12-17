@@ -41,14 +41,15 @@ def form_b(extra_day: bool = False):
     return days
 
 
-def form_c(first_grade_days: int = 3, last_period: int = 5):
+def form_c(first_grade_days: int = 3, last_period: int = 5, final_day_period: int | None = None):
     """5일 단축형: 금·월·화·수·목, 매일 2교시~last_period교시만 시험, 마지막 시험 뒤 하교.
 
     1학년은 뒤쪽 first_grade_days일만 시험을 보고 그 앞은 정상수업.
+    final_day_period를 주면 마지막 날은 그 교시까지만 시험을 본다.
     """
-    ps = list(range(2, last_period + 1))
     days = []
     for i, wd in enumerate(["금", "월", "화", "수", "목"]):
+        ps = list(range(2, (final_day_period if (i == 4 and final_day_period) else last_period) + 1))
         has1 = i >= 5 - first_grade_days
         periods = {2: ps, 3: ps}
         count = {2: (1, len(ps)), 3: (1, len(ps))}
