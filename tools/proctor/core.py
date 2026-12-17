@@ -107,7 +107,7 @@ def load_teachers(path: str, classes=CLASSES_2027):
                     merged_into=r["합석"] or None,
                     extra=r.get("추가") == "Y",
                     ex2026=int(r["출제2026"] or 0),
-                    stat2026={k[:-4]: int(r[k]) for k in r if k.endswith("2026") and k != "출제2026"},
+                    stat2026={k[:-4]: int(r[k] or 0) for k in r if k.endswith("2026") and k != "출제2026"},
                 )
             )
     return teachers, notes

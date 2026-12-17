@@ -54,17 +54,20 @@ class Scenario:
         return out
 
 
-def assign_examiners(sc: Scenario, seed: int = 1, roster_grades=(1, 2)):
+def assign_examiners(sc: Scenario, seed: int = 1, roster_grades=None):
     """출제교사가 정해지지 않았으므로 가상으로 배정한다.
 
     - 과목별 인원은 과목표의 출제교사수(=ceil(주당 시수/16))
     - 그 학년 담당 교사 중에서, 교사별 횟수는 2026 2학기 2차의 출제 횟수를 넘지 않게
     - 같은 교사의 두 과목이 같은 교시에 겹치지 않게
     - 복도구역 수만큼 복도전담이 남도록, 합석 자리는 자리 주인 칸의 과목만
-    3학년 과목의 출제교사는 명단 밖 교사(3학년 담임 등)로 보고 배정하지 않는다.
+    3학년 과목은 명단에 3학년 담당 교사가 있으면 그 안에서 채울 수 있는 만큼 배정하고,
+    모자라는 인원은 명단 밖 교사로 본다(입회 부담 없음). 3학년 담당이 없으면 전부 명단 밖.
     """
     rnd = random.Random(seed)
     seats = sc.seats
+    if roster_grades is None:
+        roster_grades = (1, 2) + ((3,) if any(3 in t.grades and t.ex2026 for t in seats) else ())
     m = cp_model.CpModel()
     a = {}
     corr = defaultdict(int)
@@ -88,7 +91,12 @@ def assign_examiners(sc: Scenario, seed: int = 1, roster_grades=(1, 2)):
                 vs.append(v)
                 per_slot[e.day, e.period][ti].append(v)
                 obj.append(rnd.randint(0, 100) * v)
-            m.Add(sum(vs) == s.n_ex)
+            if e.grade == 3:  # 채울 수 있는 만큼만
+                short = m.NewIntVar(0, s.n_ex, "")
+                m.Add(sum(vs) + short == s.n_ex)
+                obj.append(100000 * short)
+            else:
+                m.Add(sum(vs) == s.n_ex)
     for ti, t in enumerate(seats):
         m.Add(sum(v for (i, _, _), v in a.items() if i == ti) <= t.ex2026)
     for slot, d in per_slot.items():

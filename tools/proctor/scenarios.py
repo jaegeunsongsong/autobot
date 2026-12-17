@@ -119,6 +119,7 @@ def make_scenario(sem, form, teachers, subjects, seed=1, block_cap=4, n_days=4, 
         homerooms=[t.homeroom[0] for t in seats if t.homeroom],
         conv_total=sum(t.conv for t in seats), block_cap=4, time_limit=tt_time, seed=seed, log=log,
         corridor_caps=corridor_day_caps(days, seats) if corridor_balance else None,
+        roster_grades=(1, 2) + ((3,) if any(3 in t.grades and t.ex2026 for t in seats) else ()),
     )
     sc = Scenario(key=key, title=title, days=days, exams=exams, duties=build_duties(days, exams),
                   teachers=teachers, block_cap=block_cap)

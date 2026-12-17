@@ -36,10 +36,10 @@ def exam_label(e):
 def examiner_label(sc, e):
     names = []
     for s in e.subjects:
-        if e.grade == 3:
-            names.append(f"(명단 밖 {s.n_ex}명)")
-        else:
-            names.append(", ".join(sc.examiners.get((s.grade, s.name), [])))
+        ns = list(sc.examiners.get((s.grade, s.name), []))
+        if e.grade == 3 and len(ns) < s.n_ex:
+            ns.append(f"(명단 밖 {s.n_ex - len(ns)}명)")
+        names.append(", ".join(ns))
     return " / ".join(names)
 
 

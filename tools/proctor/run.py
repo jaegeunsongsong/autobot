@@ -121,6 +121,9 @@ def main():
     ap.add_argument("--teachers", default=os.path.join(HERE, "data/private/teachers.csv"))
     ap.add_argument("--subjects", default=os.path.join(HERE, "data/subjects_2027.csv"))
     ap.add_argument("--excluded", default=os.path.join(HERE, "data/private/excluded.txt"))
+    ap.add_argument("--teachers3", default=os.path.join(HERE, "data/private/teachers_g3.csv"),
+                    help="3학년 포함 시험에만 감독에 들어오는 교사(3학년 담임 등). 파일이 없으면 쓰지 않는다")
+    ap.add_argument("--skip-a", default="", help="3학년 미실시 안을 풀지 않을 학기(예: 1)")
     ap.add_argument("--out", default=os.path.join(HERE, "../../out/2027-시험감독-시뮬레이션"))
     ap.add_argument("--sems", default="1,2")
     ap.add_argument("--seeds", type=int, default=5, help="가상 출제교사를 바꿔 보는 횟수(3학년 미실시 안)")
@@ -133,6 +136,11 @@ def main():
     teachers, notes = load_teachers(args.teachers)
     excluded = load_excluded(args.excluded)
     n_seats = sum(1 for t in teachers if not t.merged_into)
+    extra3 = load_teachers(args.teachers3)[0] if os.path.exists(args.teachers3) else []
+    teachers_b = teachers + extra3
+    excluded_b = [n for n in excluded if n not in {t.name for t in extra3}]
+    n_seats_b = n_seats + len(extra3)
+    skip_a = {int(x) for x in args.skip_a.split(",") if x}
     only = {k for k in args.only.split(",") if k}
     lim_a = (10, 10, 20, 20) if args.fast else (30, 30, 90, 90)
     lim_b = (15, 15, 25, 25) if args.fast else (45, 45, 100, 100)
@@ -151,7 +159,7 @@ def main():
         order = []
         seed_rows = []
 
-        if not only or "A" in only:
+        if (not only or "A" in only) and sem not in skip_a:
             log("3학년 미실시 4일")
             sc = make_scenario(sem, "A", teachers, subjects, seed=1, log=log)
             sc.examiners = assign_examiners(sc, seed=1)
@@ -181,24 +189,24 @@ def main():
             order.append(key)
             names[key] = "3학년 포함 " + label
             try:
-                sc = make_scenario(sem, "B", teachers, subjects, seed=1, n_days=n_days, first_grade_days=fg, flex=flex,
+                sc = make_scenario(sem, "B", teachers_b, subjects, seed=1, n_days=n_days, first_grade_days=fg, flex=flex,
                                    log=log, tt_time=tt_time)
             except RuntimeError as e:
                 log(f"  {e}")
                 order.pop()
                 continue
             sc.examiners = assign_examiners(sc, seed=1)
-            o = run_one(sc, excluded, lim_b, 1, log)
+            o = run_one(sc, excluded_b, lim_b, 1, log)
             ex = []
             if o["res"]["status"] != "OK":
                 why = o["res"].get("reason", "")
                 log(f"  하루 블록 4 불가: {why} → 복도 듀티를 날마다 고르게 나눈 시간표로 다시 풂")
                 o2 = None
                 try:
-                    sc2 = make_scenario(sem, "B", teachers, subjects, seed=1, n_days=n_days, first_grade_days=fg, flex=flex,
+                    sc2 = make_scenario(sem, "B", teachers_b, subjects, seed=1, n_days=n_days, first_grade_days=fg, flex=flex,
                                         log=log, tt_time=tt_time, corridor_balance=True)
                     sc2.examiners = assign_examiners(sc2, seed=1)
-                    o2 = run_one(sc2, excluded, lim_b, 1, log)
+                    o2 = run_one(sc2, excluded_b, lim_b, 1, log)
                 except RuntimeError as e:
                     log(f"  {e}")
                 if o2 and o2["res"]["status"] == "OK":
@@ -211,7 +219,7 @@ def main():
                     s5 = copy.copy(sc)
                     s5.block_cap = 5
                     s5.title = sc.title + " — 하루 블록 5 허용"
-                    o5 = run_one(s5, excluded, lim_b, 1, log)
+                    o5 = run_one(s5, excluded_b, lim_b, 1, log)
                     if o5["res"]["status"] == "OK":
                         o = o5
                         names[key] += " (블록 5 허용)"
@@ -223,19 +231,22 @@ def main():
                       + ("1학년 정상수업이 이틀이라 수업환산도 이틀치다. " if n_days - fg == 2 else "")
                       + ("1학년 정상수업일이 없어 수업환산이 붙지 않는다. " if n_days == fg else ""))
             ex.append(f"시간표 배치안은 생성기가 만든 것이다(용량 초과 최소화 {ti['status']}, 하루 블록 4 기준 일차별 초과분 {ti['over']}). "
-                      "3학년 과목의 출제교사는 명단 밖 교사로 보아 입회 부담을 넣지 않았다.")
+                      + ("3학년 과목의 출제교사는 3학년 담당 교사 중에서 가상으로 배정하고 모자라는 인원만 명단 밖으로 보았다."
+                         if extra3 else "3학년 과목의 출제교사는 명단 밖 교사로 보아 입회 부담을 넣지 않았다."))
             runs[key], extras[key] = o, ex
 
         header, rows = overview_rows(order, runs, names)
 
         # ── 마크다운 ──
         L = [f"# 2027학년도 {sem}학기 시험감독 편성 시뮬레이션", "",
-             f"2인 감독 체제 · 가용 {n_seats}자리({len(teachers)}명, 합석 1쌍) · 출제교사와 시험 시간표는 가정값(README 참조).",
-             "모든 안에서 마지막 날도 7교시까지 시험을 둘 수 있게 했다.", ""]
+             f"2인 감독 체제 · 가용 {n_seats}자리({len(teachers)}명, 합석 1쌍)"
+             + (f", 3학년 포함 시험은 3학년 담임 등 {len(extra3)}명을 더해 {n_seats_b}자리" if extra3 else "")
+             + " · 출제교사와 시험 시간표는 가정값(README 참조).",
+             "기본 안은 마지막 날을 포함해 매일 7교시까지 남는 형태(원형)다.", ""]
         for n in notes:
             L.append(f"- {n}")
         L += ["", "## (3) 2026년 대비 비교표", "", md_table(header, rows), "",
-              "- 총부담 분포·폭은 합석 자리를 1자리로 합쳐 37자리 기준, 하루 블록 인원은 2026 표와 같이 38명 기준.",
+              "- 총부담 분포·평균은 합석 자리를 1자리로 합친 자리 수 기준, 하루 블록 인원은 2026 표와 같이 사람 수 기준.",
               "- 총 듀티의 괄호는 시험 + 복도 + 자습. 하루 과목 수는 일차 순서.",
               "- 하루 평균 부담 = 1인당 평균 총부담 ÷ 시험 일수, 최다 부담자의 하루 평균 = 총부담 최댓값 ÷ 시험 일수.", ""]
         if seed_rows:
@@ -252,7 +263,8 @@ def main():
         # ── 엑셀 ──
         wb = new_workbook()
         add_summary_sheet(wb, f"2027학년도 {sem}학기 시험감독 편성 시뮬레이션 — 2026년 대비 비교", header, rows,
-                          notes=["※ 출제교사·시험 시간표는 가정값이다(README 참조). 모든 안에서 마지막 날도 7교시까지 시험을 둘 수 있다."] + notes,
+                          notes=["※ 출제교사·시험 시간표는 가정값이다(README 참조). 기본 안은 매일 7교시까지 남는 형태다.",
+                                 "※ 하루 평균 부담 = 1인당 평균 총부담 ÷ 시험 일수, 최다 부담자의 하루 평균 = 총부담 최댓값 ÷ 시험 일수."] + notes,
                           widths=[30, 14, 46, 20, 10, 48, 6, 10, 10, 12, 10, 10, 20])
         tags = {"A": "3학년미실시", "B4원": "4일원형", "B4단": "4일단축", "B4단1": "4일단축(1학년4일)", "B5원": "5일원형",
                 "B5단3": "5일단축(1학년3일)", "B5단4": "5일단축(1학년4일)"}

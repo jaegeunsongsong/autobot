@@ -14,7 +14,7 @@ python3 tools/proctor/run.py --teachers tools/proctor/data/private/teachers.csv 
 ```
 
 - `--sems 1,2` 학기 선택, `--seeds 5` 가상 출제교사를 바꿔 보는 횟수, `--fast` 풀이 시간 단축
-- `--only A,B5원` 일부 안만 풀기(키는 `run.py`의 `B_VARIANTS` 참조), `--flex` 시험 뒤 하교하는 단축안도 함께 풀기
+- `--only A,B5원` 일부 안만 풀기(키는 `run.py`의 `B_VARIANTS` 참조), `--flex` 시험 뒤 하교하는 단축안도 함께 풀기, `--skip-a 1` 그 학기는 3학년 미실시 안을 풀지 않기
 - 결과: 학기별 `N학기.md`(비교표·시간표안·배정표·통계·검증), `N학기.xlsx`, `digest-N학기.json`
 - 교사 실명이 들어가는 입력(`data/private/`)과 결과(`out/`)는 저장소에 올리지 않는다(.gitignore).
 
@@ -25,7 +25,11 @@ python3 tools/proctor/run.py --teachers tools/proctor/data/private/teachers.csv 
 | `data/subjects_2027.csv` | 과목·분반 수. `extract_subjects.py`로 시수배당 엑셀에서 추출 |
 | `data/subjects_2026_2-2.csv` | 2026 2학기 2차 실제 시험실 구성(모델 보정용) |
 | `data/private/teachers.csv` | 교사 명단. 형식은 `data/teachers.sample.csv` 참조 |
+| `data/private/teachers_g3.csv` | 3학년 포함 시험에만 감독에 들어오는 교사(3학년 담임 등). 형식은 `teachers.csv`와 같고, 없으면 쓰지 않는다 |
 | `data/private/excluded.txt` | 배정 제외 대상 이름(검증 H8용) |
+
+`teachers_g3.csv`의 교사는 3학년 미실시 안에서는 제외 대상으로 남고, 3학년 포함 안에서는 명단에 더해진다(`--teachers3`).
+이들의 `출제2026`은 3학년 과목 가상 출제의 교사별 상한으로 쓰고, 채우지 못한 출제 인원은 명단 밖으로 본다.
 
 `teachers.csv` 열: 담당학년(정감독 자격), 담임반, 수업시수(1학년 정상수업일의 수업 시간),
 복도전담(Y), 무과목(Y=평가계획표에 담당 과목 없음), 합석(한 자리로 합칠 상대), 추가(Y=1~2회 더 맡음),
