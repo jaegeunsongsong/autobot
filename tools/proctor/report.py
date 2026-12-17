@@ -268,9 +268,9 @@ def new_workbook():
     return wb
 
 
-def add_summary_sheet(wb, title, header, rows, notes=()):
+def add_summary_sheet(wb, title, header, rows, notes=(), widths=None):
     ws = wb.create_sheet("요약", 0)
     ws.cell(1, 1, title).font = Font(bold=True, size=12)
-    r = _write_table(ws, 3, header, rows, widths=[20] + [34] * (len(header) - 1))
+    r = _write_table(ws, 3, header, rows, widths=widths or [20] + [34] * (len(header) - 1))
     for i, n in enumerate(notes):
         ws.cell(r + 1 + i, 1, n)

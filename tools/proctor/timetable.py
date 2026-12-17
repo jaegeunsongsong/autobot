@@ -25,9 +25,10 @@ def make_units(subjects, pairs):
 
 
 def build_timetable(days, subjects, pairs, fixed, n_seats, homerooms, conv_total, roster_grades=(1, 2),
-                    block_cap=4, margin=1, time_limit=60, seed=1, log=print):
+                    block_cap=4, margin=1, time_limit=60, seed=1, log=print, corridor_caps=None):
     """과목을 (일차, 교시)에 배치한다.
 
+    corridor_caps를 주면 일차별 복도 듀티 수를 그 값 이하로 묶는다(복도전담의 하루 블록 여유).
     하드: 학년·교시당 1덩어리 / 교시별 필요 인원 ≤ 가용 자리 / 동시 복도구역 ≤ 4 /
           학년별 하루 시험 수 범위 / 그날 마지막 허용 교시는 반드시 시험(재실 구간을 틀대로 고정) /
           2·3학년 전 학급 공통과목은 하루 1과목.
@@ -63,6 +64,7 @@ def build_timetable(days, subjects, pairs, fixed, n_seats, homerooms, conv_total
     for d, day in enumerate(days):
         day_load = []
         zone_terms = []
+        day_corr = []
         for g, ps in day.periods.items():
             if not ps:
                 continue
@@ -93,10 +95,13 @@ def build_timetable(days, subjects, pairs, fixed, n_seats, homerooms, conv_total
                     u = units[ui]
                     need.append((2 * rooms(u) + n_ex(u)) * v)
                     corr.append((2 if rooms(u) >= CORRIDOR_SPLIT_ROOMS else 1) * v)
+                    day_corr.append(corr[-1])
                     day_load.append((2 * rooms(u) + n_ex(u)) * v)
             if need:
                 m.Add(sum(need) + 2 * len(active) <= n_seats - margin)
                 m.Add(sum(corr) <= 4)
+        if corridor_caps:  # 그날 복도 듀티가 복도전담의 하루 여유를 넘지 않게
+            m.Add(sum(day_corr) <= corridor_caps[d])
         # 하루 블록 수요와 용량
         n_per = max(all_p) - FIRST_PERIOD + 1
         zones = sum(zone_terms)
