@@ -53,6 +53,7 @@ class Day:
     periods: dict  # 학년 -> 시험 가능 교시 목록
     normal_class: tuple = ()  # 정상수업하는 학년
     exam_count: dict = field(default_factory=dict)  # 학년 -> (최소, 최대) 시험 수
+    flex: bool = False  # True면 마지막 시험이 끝나는 대로 하교(재실 구간을 틀에 고정하지 않음)
 
 
 @dataclass

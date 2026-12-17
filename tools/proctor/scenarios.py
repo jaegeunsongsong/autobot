@@ -41,6 +41,24 @@ def form_b(extra_day: bool = False):
     return days
 
 
+def form_c(first_grade_days: int = 3, last_period: int = 5):
+    """5일 단축형: 금·월·화·수·목, 매일 2교시~last_period교시만 시험, 마지막 시험 뒤 하교.
+
+    1학년은 뒤쪽 first_grade_days일만 시험을 보고 그 앞은 정상수업.
+    """
+    ps = list(range(2, last_period + 1))
+    days = []
+    for i, wd in enumerate(["금", "월", "화", "수", "목"]):
+        has1 = i >= 5 - first_grade_days
+        periods = {2: ps, 3: ps}
+        count = {2: (1, len(ps)), 3: (1, len(ps))}
+        if has1:
+            periods[1] = ps
+            count[1] = (2, 2) if first_grade_days == 3 else (1, 2)
+        days.append(Day(f"{i + 1}일차({wd})", wd, periods, normal_class=() if has1 else (1,), exam_count=count, flex=True))
+    return days
+
+
 # 같은 교시에 함께 치르는 과목(수강생이 겹치지 않는 조합). 2학기 2학년은 2026 실적, 나머지는 제2외국어 양자택일.
 PAIRS = {
     1: [(2, "일본어", "중국어"), (3, "일본 문화", "중국 문화")],

@@ -58,9 +58,11 @@ def build_timetable(days, subjects, pairs, fixed, n_seats, homerooms, conv_total
 
     rooms = lambda u: sum(s.rooms for s in u)
     n_ex = lambda u: sum(s.n_ex for s in u) if u[0].grade in roster_grades else 0
-    over_terms, soft = [], []
+    over_terms, soft, spans = [], [], []
+    gap = m.NewIntVar(-10000, 10000, "gap")
     for d, day in enumerate(days):
         day_load = []
+        zone_terms = []
         for g, ps in day.periods.items():
             if not ps:
                 continue
@@ -70,7 +72,16 @@ def build_timetable(days, subjects, pairs, fixed, n_seats, homerooms, conv_total
             lo, hi = day.exam_count.get(g, (1, len(ps)))
             m.Add(cnt >= lo)
             m.Add(cnt <= hi)
-            m.AddExactlyOne(v for _, v in at(g, d, max(ps)))  # 마지막 교시는 시험
+            if day.flex:  # 마지막 시험 교시를 앞당길수록 자습 구역이 줄어든다
+                last = m.NewIntVar(min(ps), max(ps), "")
+                for p in ps:
+                    for _, v in at(g, d, p):
+                        m.Add(last >= p * v)
+                spans.append(last)
+                zone_terms.append(2 * (last - FIRST_PERIOD + 1))
+            else:
+                m.AddExactlyOne(v for _, v in at(g, d, max(ps)))  # 마지막 교시는 시험
+                zone_terms.append(2 * (max(ps) - FIRST_PERIOD + 1))
             if g in (2, 3):
                 m.Add(sum(v for p in ps for ui, v in at(g, d, p) if rooms(units[ui]) >= CORRIDOR_SPLIT_ROOMS) <= 1)
         all_p = sorted({p for ps in day.periods.values() for p in ps} | {FIRST_PERIOD})
@@ -88,13 +99,14 @@ def build_timetable(days, subjects, pairs, fixed, n_seats, homerooms, conv_total
                 m.Add(sum(corr) <= 4)
         # 하루 블록 수요와 용량
         n_per = max(all_p) - FIRST_PERIOD + 1
-        zones = sum(2 * (max(ps) - FIRST_PERIOD + 1) for ps in day.periods.values() if ps)
+        zones = sum(zone_terms)
         hr = sum(1 for g in homerooms if day.periods.get(g))
         const = zones + hr + (conv_total if day.normal_class else 0)
         cap = n_seats * min(block_cap, n_per) + (hr if n_per < block_cap else 0)
         ov = m.NewIntVar(0, 10000, f"over{d}")
         m.Add(ov >= sum(day_load) + const - cap)
         over_terms.append(ov)
+        m.Add(gap >= sum(day_load) + const - cap)  # 여유가 가장 적은 날의 여유를 키운다
         # 같은 학년 같은 교과군이 같은 날 2과목 이상이면 감점(선택과목만)
         for g, ps in day.periods.items():
             groups = {}
@@ -134,25 +146,32 @@ def build_timetable(days, subjects, pairs, fixed, n_seats, homerooms, conv_total
     solver.parameters.num_workers = 4
     solver.parameters.random_seed = seed
     # 1단계: 용량 초과분만 줄인다. 2단계: 그 수준을 지키면서 배치 선호(소프트)를 맞춘다.
-    m.Minimize(1000 * worst + sum(over_terms))
+    m.Minimize(1000000 * worst + 10000 * sum(over_terms) + 100 * gap + sum(spans))
     solver.parameters.max_time_in_seconds = time_limit * 2 / 3
     st = solver.Solve(m)
     if st not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        raise RuntimeError(f"시간표 배치 실패: {solver.StatusName(st)}")
+        raise RuntimeError("시간표 배치 실패: " + ("불가능" if st == cp_model.INFEASIBLE else "제한 시간 안에 해를 찾지 못함"))
     status1 = solver.StatusName(st)
     best_worst, best_sum = solver.Value(worst), sum(solver.Value(o) for o in over_terms)
+    chosen = {k: solver.Value(v) for k, v in y.items()}
+    over_val = [solver.Value(o) for o in over_terms]
     m.Add(worst <= best_worst)
     m.Add(sum(over_terms) <= best_sum)
-    for v in y.values():
-        m.AddHint(v, solver.Value(v))
+    m.Add(gap <= solver.Value(gap))
+    if spans:
+        m.Add(sum(spans) <= sum(solver.Value(v) for v in spans))
+    for k, v in y.items():
+        m.AddHint(v, chosen[k])
     m.Minimize(sum(soft))
     solver.parameters.max_time_in_seconds = time_limit / 3
     st = solver.Solve(m)
-    if st not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        raise RuntimeError(f"시간표 배치 실패: {solver.StatusName(st)}")
-    log(f"  시간표: 용량 초과 {status1} 합 {sum(solver.Value(o) for o in over_terms)} "
-        f"(일차별 {[solver.Value(o) for o in over_terms]}) · 배치 선호 {solver.StatusName(st)}")
-    exams = [Exam(d, p, units[ui][0].grade, units[ui]) for (ui, d, p), v in y.items() if solver.Value(v)]
+    status2 = "1단계 해 사용"
+    if st in (cp_model.OPTIMAL, cp_model.FEASIBLE):  # 못 찾으면 1단계 해를 그대로 쓴다
+        status2 = solver.StatusName(st)
+        chosen = {k: solver.Value(v) for k, v in y.items()}
+        over_val = [solver.Value(o) for o in over_terms]
+    log(f"  시간표: 용량 초과 {status1} 합 {sum(over_val)} (일차별 {over_val}) · 배치 선호 {status2}")
+    exams = [Exam(d, p, units[ui][0].grade, units[ui]) for (ui, d, p), val in chosen.items() if val]
     exams.sort(key=lambda e: (e.day, e.grade, e.period))
-    info = dict(status=status1, over=[solver.Value(o) for o in over_terms])
+    info = dict(status=status1, over=over_val)
     return exams, info

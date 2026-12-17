@@ -252,6 +252,7 @@ def solve(sc: Scenario, limits=(20, 20, 60, 60), seed: int = 1, log=print, worke
     solver.parameters.num_workers = workers
     solver.parameters.random_seed = seed
     last = {}
+    fail = []
 
     def run(expr, limit, name, maximize=False):
         (m.Maximize if maximize else m.Minimize)(expr)
@@ -261,6 +262,7 @@ def solve(sc: Scenario, limits=(20, 20, 60, 60), seed: int = 1, log=print, worke
         solver.parameters.max_time_in_seconds = limit
         st = solver.Solve(m)
         if st not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            fail.append(st)
             return None
         last.update({key: solver.Value(v) for key, v in x.items()})
         val = round(solver.ObjectiveValue())
@@ -275,7 +277,7 @@ def solve(sc: Scenario, limits=(20, 20, 60, 60), seed: int = 1, log=print, worke
                     + f" (전체 수요 {sum(r['need'] for r in cap_rows)} / 용량 {sum(r['cap'] for r in cap_rows)})")
     r = run(hi, limits[0], "최대 총부담")
     if r is None:
-        proven = solver.StatusName() == "INFEASIBLE"
+        proven = fail[-1] == cp_model.INFEASIBLE
         return dict(status="INFEASIBLE", proven=proven,
                     reason=f"하루 블록 상한 {cap}에서 해 없음" + ("(풀이기가 불가능을 증명)" if proven else "(제한 시간 안에 해를 찾지 못함)"))
     m.Add(hi == r[0])
@@ -283,6 +285,14 @@ def solve(sc: Scenario, limits=(20, 20, 60, 60), seed: int = 1, log=print, worke
     r = run(lo, limits[1], "최소 총부담", maximize=True)
     m.Add(lo >= r[0])
     lo_val = r[0]
+    if hi_val - lo_val >= 2:  # 폭이 2 이상이면 최댓값에 닿는 자리 수를 줄인다
+        tops = []
+        for ti, t in enumerate(T):
+            top = m.NewBoolVar(f"top{ti}")
+            m.Add(sum(by_seat[ti]) + base[ti] <= hi_val - 1 + 2 * top)
+            tops.append(top)
+        r = run(sum(tops), limits[1], "최댓값 자리 수")
+        m.Add(sum(tops) <= r[0])
     if extra is not None:  # 추가 횟수는 되도록 +1, 최댓값을 넘지 않게
         r = run(15 * (extra - 1) + 8 * over_hi, limits[1], "추가 횟수 교사 감점")
         m.Add(15 * (extra - 1) + 8 * over_hi <= r[0])
